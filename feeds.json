@@ -7,16 +7,52 @@
       "description": "Local skills directory"
     },
     {
+      "name": "claude-skills-dotnet",
+      "url": "https://github.com/markpitt/claude-skills-dotnet.git",
+      "enabled": true,
+      "description": ".NET skills"
+    },
+    {
+      "name": "claude-skills-language-gurus",
+      "url": "https://github.com/markpitt/claude-skills-language-gurus.git",
+      "enabled": true,
+      "description": "Language gurus"
+    },
+    {
+      "name": "claude-skills-engineering-practices",
+      "url": "https://github.com/markpitt/claude-skills-engineering-practices.git",
+      "enabled": true,
+      "description": "Engineering practices"
+    },
+    {
+      "name": "claude-skills-api",
+      "url": "https://github.com/markpitt/claude-skills-api.git",
+      "enabled": true,
+      "description": "API skills"
+    },
+    {
+      "name": "claude-skills-ai-engineering",
+      "url": "https://github.com/markpitt/claude-skills-ai-engineering.git",
+      "enabled": true,
+      "description": "AI engineering"
+    },
+    {
+      "name": "claude-skills-dev-environment",
+      "url": "https://github.com/markpitt/claude-skills-dev-environment.git",
+      "enabled": true,
+      "description": "Developer environment"
+    },
+    {
+      "name": "claude-skills-gcse-tutors",
+      "url": "https://github.com/markpitt/claude-skills-gcse-tutors.git",
+      "enabled": true,
+      "description": "GCSE tutors"
+    },
+    {
       "name": "anthropic-official",
       "url": "https://github.com/anthropics/skills.git",
       "enabled": false,
       "description": "Official Anthropic skills repository"
-    },
-    {
-      "name": "awesome-claude-skills",
-      "url": "https://github.com/travisvn/awesome-claude-skills.git",
-      "enabled": false,
-      "description": "Community curated collection of Claude skills"
     }
   ],
   "cache_dir": ".skill-cache"

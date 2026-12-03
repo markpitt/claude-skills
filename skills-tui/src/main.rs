@@ -1,14 +1,14 @@
 use anyhow::Result;
 use crossterm::{
-    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode},
+    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::backend::CrosstermBackend;
 use ratatui::prelude::*;
 use skills_tui::{
-    discover_skills, discover_skills_from_sources, install_to_claude_code, ui, ui::AppState,
-    zip_skill, FeedManager, Skill,
+    discover_skills, discover_skills_from_sources, install_to_claude_code,
+    install_to_claude_desktop, ui, ui::AppState, zip_skill, FeedManager, Skill,
 };
 use std::io;
 use std::path::{Path, PathBuf};
@@ -88,8 +88,9 @@ fn load_skills(
     let feed_manager = FeedManager::new(feeds_config_path.to_path_buf()).ok();
 
     if let Some(ref manager) = feed_manager {
-        // Update feeds if requested
-        if update_feeds {
+        // Update feeds if requested, or on the first run, when nothing has been fetched yet and
+        // the skills would otherwise not be found at all.
+        if update_feeds || manager.needs_first_fetch() {
             println!("Updating feeds...");
             match manager.update_feeds() {
                 Ok(results) => {
@@ -112,79 +113,106 @@ fn load_skills(
     }
 }
 
-fn run_app<B: Backend>(
+fn run_app<B>(
     terminal: &mut Terminal<B>,
     skills: Vec<Skill>,
     feeds_config_path: PathBuf,
-) -> Result<()> {
+) -> Result<()>
+where
+    B: Backend,
+    B::Error: Send + Sync + 'static,
+{
     let mut app_state = AppState::new(skills);
 
     loop {
         terminal.draw(|f| {
-            ui::render(f, &app_state);
+            ui::render(f, &mut app_state);
         })?;
 
         // Handle events
         if event::poll(std::time::Duration::from_millis(100))? {
             if let Event::Key(key) = event::read()? {
+                // Windows reports key release as well as press; act once.
+                if key.kind != KeyEventKind::Press {
+                    continue;
+                }
+                if key.code == KeyCode::Char('c')
+                    && key.modifiers.contains(event::KeyModifiers::CONTROL)
+                {
+                    break;
+                }
+
+                if app_state.filter_editing {
+                    match key.code {
+                        KeyCode::Esc => {
+                            app_state.clear_filter();
+                            app_state.status_message = "Filter cleared".to_string();
+                        }
+                        KeyCode::Enter => app_state.finish_filter(),
+                        KeyCode::Backspace => app_state.pop_filter_char(),
+                        KeyCode::Up => app_state.move_up(),
+                        KeyCode::Down => app_state.move_down(),
+                        KeyCode::Char(c) => app_state.push_filter_char(c),
+                        _ => {}
+                    }
+                    continue;
+                }
+
                 match key.code {
                     KeyCode::Char('q') => break,
-                    KeyCode::Char('c') if key.modifiers.contains(event::KeyModifiers::CONTROL) => {
-                        break;
+                    KeyCode::Up | KeyCode::Char('k') => app_state.move_up(),
+                    KeyCode::Down | KeyCode::Char('j') => app_state.move_down(),
+                    KeyCode::Char('f') | KeyCode::Char('/') => {
+                        app_state.start_filter();
+                        app_state.status_message = "Filtering".to_string();
                     }
-                    KeyCode::Up => app_state.move_up(),
-                    KeyCode::Down => app_state.move_down(),
+                    KeyCode::Esc if app_state.filter.is_some() => {
+                        app_state.clear_filter();
+                        app_state.status_message = "Filter cleared".to_string();
+                    }
                     KeyCode::Char('i') => {
                         if let Some(skill) = app_state.selected_skill() {
-                            match install_to_claude_code(skill.path.as_path(), None) {
-                                Ok(path) => {
-                                    app_state.status_message =
-                                        format!("✓ Installed to: {}", path.display());
-                                }
-                                Err(e) => {
-                                    app_state.status_message = format!("✗ Error: {}", e);
-                                }
-                            }
+                            app_state.status_message =
+                                match install_to_claude_code(skill.path.as_path(), None) {
+                                    Ok(path) => format!(
+                                        "✓ Installed to {}. Start a new Claude Code session to load it.",
+                                        path.display()
+                                    ),
+                                    Err(e) => format!("✗ Error: {:#}", e),
+                                };
+                        }
+                    }
+                    KeyCode::Char('d') => {
+                        if let Some(skill) = app_state.selected_skill() {
+                            app_state.status_message =
+                                match install_to_claude_desktop(skill.path.as_path(), None) {
+                                    Ok(path) => format!(
+                                        "✓ Wrote {}. Upload it in Claude Desktop: Settings, Capabilities, Skills.",
+                                        path.display()
+                                    ),
+                                    Err(e) => format!("✗ Error: {:#}", e),
+                                };
                         }
                     }
                     KeyCode::Char('z') => {
                         if let Some(skill) = app_state.selected_skill() {
                             let output_path = PathBuf::from("./downloads");
-                            match zip_skill(skill.path.as_path(), &output_path) {
-                                Ok(path) => {
-                                    app_state.status_message =
-                                        format!("✓ Zipped to: {}", path.display());
-                                }
-                                Err(e) => {
-                                    app_state.status_message = format!("✗ Error: {}", e);
-                                }
-                            }
-                        }
-                    }
-                    KeyCode::Char('f') => {
-                        if app_state.filter.is_some() {
-                            app_state.filter = None;
-                            app_state.selected_index = 0;
-                            app_state.status_message = "Filter cleared".to_string();
-                        } else {
-                            app_state.filter = Some(String::new());
                             app_state.status_message =
-                                "Filter enabled (not fully implemented yet)".to_string();
+                                match zip_skill(skill.path.as_path(), &output_path) {
+                                    Ok(path) => format!("✓ Zipped to: {}", path.display()),
+                                    Err(e) => format!("✗ Error: {:#}", e),
+                                };
                         }
                     }
                     KeyCode::Char('u') => {
-                        // Update feeds
-                        app_state.status_message = "Updating feeds...".to_string();
-                        if let Ok(manager) = FeedManager::new(feeds_config_path.clone()) {
-                            match manager.update_feeds() {
-                                Ok(_) => {
-                                    app_state.status_message = "✓ Feeds updated".to_string();
-                                }
-                                Err(e) => {
-                                    app_state.status_message = format!("✗ Update failed: {}", e);
-                                }
-                            }
-                        }
+                        app_state.status_message = match FeedManager::new(feeds_config_path.clone())
+                        {
+                            Ok(manager) => match manager.update_feeds() {
+                                Ok(_) => "✓ Feeds updated. Restart to see new skills.".to_string(),
+                                Err(e) => format!("✗ Update failed: {:#}", e),
+                            },
+                            Err(e) => format!("✗ Could not read feeds config: {:#}", e),
+                        };
                     }
                     _ => {}
                 }
@@ -211,11 +239,11 @@ fn print_help() {
     println!("    --feeds-config FILE   Path to feeds configuration file (default: feeds.json)");
     println!();
     println!("KEYBINDINGS:");
-    println!("    ↑/↓            Navigate through skills");
-    println!("    i              Install skill to Claude Code");
-    println!("    d              Install skill to Claude Desktop (MCP)");
-    println!("    z              Download skill as ZIP archive");
-    println!("    f              Toggle filtering");
+    println!("    ↑/↓ or k/j     Navigate through skills");
+    println!("    i              Install skill to Claude Code (~/.claude/skills, or $CLAUDE_CONFIG_DIR/skills)");
+    println!("    d              Write a zip to Downloads for upload in Claude Desktop");
+    println!("    z              Write a zip to ./downloads");
+    println!("    f or /         Type a filter (Enter keeps it, Esc clears it)");
     println!("    u              Update feeds from git repositories");
     println!("    q              Quit the application");
     println!("    Ctrl+C         Quit the application");
@@ -226,12 +254,16 @@ fn print_help() {
     println!("    {{");
     println!("      \"feeds\": [");
     println!("        {{");
-    println!("          \"name\": \"official\",");
-    println!("          \"url\": \"https://github.com/anthropics/skills.git\",");
+    println!("          \"name\": \"claude-skills-api\",");
+    println!("          \"url\": \"https://github.com/markpitt/claude-skills-api.git\",");
     println!("          \"enabled\": true,");
-    println!("          \"description\": \"Official Anthropic skills\"");
+    println!("          \"description\": \"API skills\"");
     println!("        }}");
     println!("      ],");
     println!("      \"cache_dir\": \".skill-cache\"");
     println!("    }}");
+    println!();
+    println!("    Without a feeds.json, the seven claude-skills groups are the feeds.");
+    println!("    Names are lowercase letters, digits, '-' and '_'. URLs must start with");
+    println!("    https://, ssh:// or git@.");
 }

@@ -1,172 +1,105 @@
-# Skills TUI - Claude Skills Browser and Manager
+# skills-tui
 
-A production-ready Terminal User Interface (TUI) application for browsing, filtering, and managing Claude Skills. Built with Rust using Ratatui, Crossterm, and test-driven development (TDD).
+A terminal browser for Claude Skills. It lists every skill it finds, shows each one's name,
+version, source and description, and installs the one you pick into Claude Code or writes a zip
+for Claude Desktop. Built with Rust and Ratatui.
 
-## Features
+## What it does
 
-- **Skill Discovery**: Automatically scans directories for skills (folders containing `SKILL.md`)
-- **3-Pane Layout**:
-  - **Left Pane**: Scrollable list of available skills
-  - **Right Pane**: Detailed view of selected skill (name, version, description, path)
-  - **Bottom Pane**: Status messages and keybinding help
-- **Installation Options**:
-  - **Claude Code**: Install directly to `~/.config/claude/skills/`
-  - **Claude Desktop**: Prepare for MCP configuration
-  - **Download as ZIP**: Create portable archives for sharing
-- **Filtering**: Basic filtering by skill name or description
-- **Navigation**: Up/Down arrows for skill selection
-- **Error Handling**: User-friendly error messages with recovery options
+- **Finds skills** in a local directory (any folder whose subfolders hold a `SKILL.md`) and in git
+  feeds. With no `feeds.json`, the feeds are the seven claude-skills group repositories, fetched on
+  the first run into `.skill-cache/`.
+- **Installs to Claude Code** in `~/.claude/skills/<skill>/`, or `$CLAUDE_CONFIG_DIR/skills/` when
+  that is set. Installing again replaces the earlier copy whole. Start a new Claude Code session to
+  load it.
+- **Prepares for Claude Desktop** by writing `<skill>.zip` to your Downloads folder. Upload it
+  under Settings, Capabilities, Skills. Claude Desktop has no folder it reads skills from, so the
+  upload is yours to do.
+- **Zips a skill** into `./downloads/`. Every zip holds `<skill>/...`, sorted, with a fixed
+  timestamp, so the same skill gives the same bytes. Symlinks are left out rather than followed.
+- **Filters** as you type, ignoring case, across name, description and source.
 
-## Building
-
-### Prerequisites
-- Rust: the repository pins `rust = "stable"` in [`mise.toml`](../mise.toml), so `mise install` gets you the right toolchain. Building without mise needs a recent stable Rust (install from [rustup.rs](https://rustup.rs/)); no minimum supported version is declared, so there is no verified floor to build against.
-
-### Build Steps
+## Build and run
 
 ```bash
 cd skills-tui
 cargo build --release
+./target/release/skills-tui [SKILLS_PATH]
 ```
 
-The compiled binary will be at `target/release/skills-tui`
+The repository's `mise.toml` pins stable Rust, so `mise install` gets you the toolchain. Without
+mise, any recent stable Rust from [rustup.rs](https://rustup.rs/) builds it.
 
-## Running
-
-### From Repository
 ```bash
-cargo run -- [SKILLS_PATH]
-```
-
-### Installed Binary
-```bash
-skills-tui [SKILLS_PATH]
-```
-
-### Examples
-```bash
-# Browse skills in current directory
-skills-tui
-
-# Browse skills in specific directory
-skills-tui /path/to/skills
-
-# Display help
+skills-tui                         # current directory plus the configured feeds
+skills-tui ~/.claude/skills        # browse what you already have
+skills-tui --update-feeds          # pull every feed first
+skills-tui --feeds-config my.json  # use another feeds file
 skills-tui --help
 ```
 
-## Keybindings
+## Keys
 
 | Key | Action |
 |-----|--------|
-| `↑` / `↓` | Navigate through skills |
-| `i` | Install skill to Claude Code |
-| `d` | Prepare for Claude Desktop installation |
-| `z` | Download skill as ZIP archive |
-| `f` | Toggle filtering |
-| `q` | Quit application |
-| `Ctrl+C` | Force quit |
+| `↑` / `↓` or `k` / `j` | Move through the list |
+| `i` | Install the skill into Claude Code |
+| `d` | Write a zip to Downloads for Claude Desktop |
+| `z` | Write a zip to `./downloads/` |
+| `f` or `/` | Type a filter. `Enter` keeps it, `Esc` clears it |
+| `u` | Pull every feed |
+| `q` or `Ctrl+C` | Quit |
+
+## Feeds
+
+`feeds.json` lists git repositories to read skills from. Skills are found at the root of each
+repository and in its `skills/` folder.
+
+```json
+{
+  "feeds": [
+    { "name": "local", "url": "", "enabled": true, "description": "Local skills directory" },
+    {
+      "name": "claude-skills-api",
+      "url": "https://github.com/markpitt/claude-skills-api.git",
+      "enabled": true,
+      "description": "API skills"
+    }
+  ],
+  "cache_dir": ".skill-cache"
+}
+```
+
+A feed's name becomes a folder under the cache, so it must be lowercase letters, digits, `-` and
+`_`. Its URL goes to `git clone`, so it must start with `https://`, `ssh://` or `git@`. Anything
+else is refused before git runs, and git is called with the `ext` transport switched off and `--`
+before the URL. `scripts/skill_feeds.py` reads the same file without the TUI, and
+`skill_feeds.py update --import` copies every feed's skills into `~/.claude/skills`.
 
 ## Development
 
-### Testing
-All functionality is built with Test-Driven Development (TDD):
-
 ```bash
-cargo test                           # Run all tests
-cargo test --test discovery_test     # Run specific test suite
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
 ```
-
-### Test Coverage
-
-18 tests, all passing:
-
-- **Discovery Tests** (4 tests): Skill discovery and metadata parsing
-- **Install Tests** (2 tests): File copying and directory structure preservation
-- **Zip Tests** (3 tests): Archive creation and verification
-- **Skill unit tests** (3 tests): Frontmatter parsing and extraction
-- **Feed unit tests** (6 tests): Feeds config defaults, add/remove, save and load,
-  and skill discovery inside a cloned repo
-
-### Project Structure
 
 ```
 skills-tui/
 ├── src/
-│   ├── main.rs           # TUI event loop and CLI
-│   ├── lib.rs            # Library exports
-│   ├── skill.rs          # Skill discovery and parsing
-│   ├── install.rs        # Installation logic
-│   ├── zip_handler.rs    # ZIP archive creation
-│   └── ui.rs             # Ratatui UI components
-├── tests/
-│   ├── discovery_test.rs # Skill discovery tests
-│   ├── install_test.rs   # Installation tests
-│   └── zip_test.rs       # ZIP archive tests
-├── Cargo.toml            # Dependencies and metadata
-└── README.md             # This file
+│   ├── main.rs         # CLI arguments and the event loop
+│   ├── lib.rs          # Library exports
+│   ├── skill.rs        # Discovery and SKILL.md frontmatter
+│   ├── feed.rs         # Feeds config, validation, git clone and pull
+│   ├── install.rs      # Claude Code install, Claude Desktop zip
+│   ├── zip_handler.rs  # Reproducible skill zips
+│   └── ui.rs           # Ratatui layout, list state and filter
+└── tests/              # Discovery, install and zip tests
 ```
 
-## Dependencies
+Main dependencies: ratatui 0.30, crossterm 0.29, serde-saphyr 2.2 (YAML, pure Rust), zip 9.9
+(deflate only), walkdir, directories 6, anyhow and thiserror.
 
-- **ratatui** (0.27): TUI rendering framework
-- **crossterm** (0.27): Terminal backend
-- **serde** / **serde_yaml**: YAML parsing for SKILL.md
-- **zip** (0.6): ZIP archive creation
-- **walkdir** (2.4): Directory traversal
-- **anyhow** / **thiserror**: Error handling
-- **directories** (5.0): Standard path resolution
+## Licence
 
-## Installation Targets
-
-### Claude Code (`~/.config/claude/skills/`)
-Installed skills are immediately available to Claude Code CLI. Restart Claude Code to load new skills.
-
-### Claude Desktop
-For MCP-enabled skills, the app prepares the skill for integration with Claude Desktop. Manual configuration of `claude_desktop_config.json` is required.
-
-### ZIP Distribution
-Creates portable archives suitable for:
-- Team distribution
-- Version control
-- Backup and archival
-- Plugin integration
-
-## Error Handling
-
-The application handles common errors gracefully:
-- Missing or invalid SKILL.md files
-- Inaccessible file system paths
-- Insufficient permissions for installation
-- Malformed YAML frontmatter
-
-Errors are displayed in the status bar with clear messages.
-
-## Performance
-
-- Efficient directory scanning with `walkdir`
-- Lazy-loaded skill metadata
-- Incremental rendering with Ratatui
-- Minimal memory footprint
-
-## Future Enhancements
-
-- Advanced filtering (by language, version, etc.)
-- Skill search with regex support
-- MCP server validation
-- Skill dependency resolution
-- Automatic updates
-- Skill rating/comments
-- Integration with skill repositories
-
-## License
-
-MIT License - See repository for details
-
-## Contributing
-
-Contributions welcome! Please ensure:
-- Tests pass: `cargo test`
-- Code compiles: `cargo build`
-- TDD approach for new features
-- Clear commit messages
+Apache-2.0, like the rest of claude-skills. See [LICENSE](../LICENSE) and [NOTICE](../NOTICE).

@@ -112,3 +112,36 @@
   --term-warning: #7a5600;
   --term-danger: #a8201a;
 }
+/* No theme chosen ([data-theme] absent) and the system prefers light. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --surface-body: #fffbf8;
+    --surface-card: #fbf1ea;
+    --surface-pill: #f2e0d4;
+    --ink-dark: #e8dfd5;
+    --charcoal: #2e2823;
+    --ink: #2e2823;
+    --muted-dark: #9c8c7d;
+    --muted-light: #665a4e;
+    --muted: #665a4e;
+    --accent-text-dark: #f85b00;
+    --accent-text-light: #963700;
+    --accent-text: #963700;
+    --accent-mark: #ce4b00;
+    --on-accent-text: #ffffff;
+    --border-subtle: #e6d0c0;
+    --border-control-dark: #736659;
+    --border-control-light: #8c7d70;
+    --border-control: #8c7d70;
+    --success-dark: #4ade80;
+    --success-light: #18703a;
+    --success: #18703a;
+    --warning-dark: #facc15;
+    --warning-light: #7a5600;
+    --warning: #7a5600;
+    --danger-dark: #ff8a8a;
+    --danger-light: #a8201a;
+    --danger: #a8201a;
+  }
+}

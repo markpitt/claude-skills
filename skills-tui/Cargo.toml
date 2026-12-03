@@ -7,16 +7,19 @@ description = "Terminal UI for browsing, filtering and installing Claude Skills"
 repository = "https://github.com/markpitt/claude-skills"
 
 [dependencies]
-ratatui = { version = "0.27", features = ["all-widgets"] }
-crossterm = { version = "0.27", features = ["serde"] }
+ratatui = "0.30"
+crossterm = "0.29"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-serde_yaml = "0.9"
-zip = "0.6"
-directories = "5.0"
-walkdir = "2.4"
+# serde_yaml is unmaintained and pulls in unsafe-libyaml (RUSTSEC-2024-0449); serde-saphyr is
+# pure Rust (audit TUI-01, 03/12/2026).
+serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
+# Deflate only: no zstd or bzip2, which carried most of the advisories in zip 0.6 (audit SEC-02).
+zip = { version = "9.9", default-features = false, features = ["deflate"] }
+directories = "6.0"
+walkdir = "2.5"
 anyhow = "1.0"
-thiserror = "1.0"
+thiserror = "2.0"
 
 [dev-dependencies]
 tempfile = "3.8"

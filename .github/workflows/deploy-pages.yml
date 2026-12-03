@@ -9,10 +9,9 @@ on:
 env:
   SKILL_GROUPS_DIR: ${{ github.workspace }}/.groups
 
+# Read-only by default. Only the deploy job can write to Pages (audit CI-02, 03/12/2026).
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: "pages"
@@ -21,25 +20,30 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
+      # Every action is pinned by commit SHA rather than by tag: a tag is mutable and can be
+      # re-pointed by its publisher at any time (audit CI-02, 03/12/2026).
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # This repository is the index; the skills live in the seven group repositories listed in
       # groups.json. Check each one out under .groups/<id>/ and point the build and the tests at
       # them with SKILL_GROUPS_DIR. The groups are public, so no token is needed. Keep this list
       # in step with groups.json: test_docs_site.py checks that it is.
-      - { name: Checkout claude-skills-dotnet, uses: actions/checkout@v4, with: { repository: markpitt/claude-skills-dotnet, path: .groups/claude-skills-dotnet } }
-      - { name: Checkout claude-skills-language-gurus, uses: actions/checkout@v4, with: { repository: markpitt/claude-skills-language-gurus, path: .groups/claude-skills-language-gurus } }
-      - { name: Checkout claude-skills-engineering-practices, uses: actions/checkout@v4, with: { repository: markpitt/claude-skills-engineering-practices, path: .groups/claude-skills-engineering-practices } }
-      - { name: Checkout claude-skills-api, uses: actions/checkout@v4, with: { repository: markpitt/claude-skills-api, path: .groups/claude-skills-api } }
-      - { name: Checkout claude-skills-ai-engineering, uses: actions/checkout@v4, with: { repository: markpitt/claude-skills-ai-engineering, path: .groups/claude-skills-ai-engineering } }
-      - { name: Checkout claude-skills-dev-environment, uses: actions/checkout@v4, with: { repository: markpitt/claude-skills-dev-environment, path: .groups/claude-skills-dev-environment } }
-      - { name: Checkout claude-skills-gcse-tutors, uses: actions/checkout@v4, with: { repository: markpitt/claude-skills-gcse-tutors, path: .groups/claude-skills-gcse-tutors } }
+      - { name: Checkout claude-skills-dotnet, uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false, repository: markpitt/claude-skills-dotnet, path: .groups/claude-skills-dotnet } }
+      - { name: Checkout claude-skills-language-gurus, uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false, repository: markpitt/claude-skills-language-gurus, path: .groups/claude-skills-language-gurus } }
+      - { name: Checkout claude-skills-engineering-practices, uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false, repository: markpitt/claude-skills-engineering-practices, path: .groups/claude-skills-engineering-practices } }
+      - { name: Checkout claude-skills-api, uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false, repository: markpitt/claude-skills-api, path: .groups/claude-skills-api } }
+      - { name: Checkout claude-skills-ai-engineering, uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false, repository: markpitt/claude-skills-ai-engineering, path: .groups/claude-skills-ai-engineering } }
+      - { name: Checkout claude-skills-dev-environment, uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false, repository: markpitt/claude-skills-dev-environment, path: .groups/claude-skills-dev-environment } }
+      - { name: Checkout claude-skills-gcse-tutors, uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false, repository: markpitt/claude-skills-gcse-tutors, path: .groups/claude-skills-gcse-tutors } }
 
       # mise owns the Node version, so the site is built with the same
       # toolchain as everything else rather than a second pinned version.
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@3c2e0cf82a5b2e5249f0d3635a4d83d0ae861518 # v4.2.5
 
       # The tests that assert the generated HTML (tests/validation/test_docs_site.py) stay in the
       # monorepo and run there before a release reaches this repository. Here the validator is the
@@ -53,11 +57,8 @@ jobs:
       - name: Disable Jekyll processing
         run: touch docs/.nojekyll
 
-      - name: Setup Pages
-        uses: actions/configure-pages@v4
-
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: './docs'
 
@@ -66,8 +67,15 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: build
+    permissions:
+      pages: write
+      id-token: write
     steps:
+      - name: Setup Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

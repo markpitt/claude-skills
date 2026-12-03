@@ -3,7 +3,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, List, ListItem, Paragraph, Wrap},
+    widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap},
     Frame,
 };
 use std::collections::HashMap;
@@ -14,9 +14,13 @@ pub struct AppState {
     pub skills: Vec<Skill>,
     pub selected_index: usize,
     pub filter: Option<String>,
+    /// True while the filter is being typed: letters go into the filter, not to the key bindings.
+    pub filter_editing: bool,
     pub status_message: String,
     pub show_help: bool,
     pub scroll_position: u16,
+    /// Kept between frames so the list scrolls to keep the selection in view.
+    pub list_state: ListState,
 }
 
 impl AppState {
@@ -25,22 +29,78 @@ impl AppState {
             skills,
             selected_index: 0,
             filter: None,
+            filter_editing: false,
             status_message: "Ready".to_string(),
             show_help: false,
             scroll_position: 0,
+            list_state: ListState::default().with_selected(Some(0)),
         }
     }
 
-    /// Get the filtered list of skills
+    /// Get the filtered list of skills. Matching ignores case and looks at the name, the
+    /// description and the source feed.
     pub fn filtered_skills(&self) -> Vec<&Skill> {
-        if let Some(filter) = &self.filter {
-            self.skills
+        match self.filter.as_deref().map(str::to_lowercase) {
+            Some(filter) if !filter.is_empty() => self
+                .skills
                 .iter()
-                .filter(|skill| skill.name.contains(filter) || skill.description.contains(filter))
-                .collect()
-        } else {
-            self.skills.iter().collect()
+                .filter(|skill| {
+                    skill.name.to_lowercase().contains(&filter)
+                        || skill.description.to_lowercase().contains(&filter)
+                        || skill.source.to_lowercase().contains(&filter)
+                })
+                .collect(),
+            _ => self.skills.iter().collect(),
         }
+    }
+
+    /// Start typing a filter, keeping any text already entered.
+    pub fn start_filter(&mut self) {
+        self.filter.get_or_insert_with(String::new);
+        self.filter_editing = true;
+    }
+
+    /// Add a character to the filter being typed.
+    pub fn push_filter_char(&mut self, c: char) {
+        self.filter.get_or_insert_with(String::new).push(c);
+        self.clamp_selection();
+    }
+
+    /// Remove the last character of the filter being typed.
+    pub fn pop_filter_char(&mut self) {
+        if let Some(filter) = &mut self.filter {
+            filter.pop();
+        }
+        self.clamp_selection();
+    }
+
+    /// Stop typing and keep the filter.
+    pub fn finish_filter(&mut self) {
+        self.filter_editing = false;
+        if self.filter.as_deref() == Some("") {
+            self.filter = None;
+        }
+    }
+
+    /// Drop the filter and show every skill.
+    pub fn clear_filter(&mut self) {
+        self.filter = None;
+        self.filter_editing = false;
+        self.selected_index = 0;
+        self.clamp_selection();
+    }
+
+    /// Keep the selection inside the filtered list, and the list state in step with it.
+    fn clamp_selection(&mut self) {
+        let len = self.filtered_skills().len();
+        if self.selected_index >= len {
+            self.selected_index = len.saturating_sub(1);
+        }
+        self.list_state.select(if len == 0 {
+            None
+        } else {
+            Some(self.selected_index)
+        });
     }
 
     /// Get the currently selected skill
@@ -59,6 +119,7 @@ impl AppState {
             self.selected_index -= 1;
             self.scroll_position = 0;
         }
+        self.clamp_selection();
     }
 
     /// Move selection down
@@ -68,6 +129,7 @@ impl AppState {
             self.selected_index += 1;
             self.scroll_position = 0;
         }
+        self.clamp_selection();
     }
 
     /// Get language statistics for filtering
@@ -108,11 +170,11 @@ fn detect_language(name: &str, _path: &std::path::Path) -> String {
 }
 
 /// Renders the entire UI
-pub fn render(f: &mut Frame, state: &AppState) {
+pub fn render(f: &mut Frame, state: &mut AppState) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(3), Constraint::Length(3)].as_ref())
-        .split(f.size());
+        .split(f.area());
 
     // Main content area (top)
     let main_chunks = Layout::default()
@@ -131,7 +193,7 @@ pub fn render(f: &mut Frame, state: &AppState) {
 }
 
 /// Renders the left pane with the skill list
-fn render_skill_list(f: &mut Frame, state: &AppState, area: Rect) {
+fn render_skill_list(f: &mut Frame, state: &mut AppState, area: Rect) {
     let filtered = state.filtered_skills();
     let items: Vec<ListItem> = filtered
         .iter()
@@ -152,10 +214,11 @@ fn render_skill_list(f: &mut Frame, state: &AppState, area: Rect) {
         })
         .collect();
 
-    let title = if let Some(filter) = &state.filter {
-        format!("Skills (filter: {})", filter)
-    } else {
-        "Skills".to_string()
+    let count = items.len();
+    let title = match (&state.filter, state.filter_editing) {
+        (Some(filter), true) => format!("Skills ({count}) filter: {filter}_"),
+        (Some(filter), false) => format!("Skills ({count}) filter: {filter}"),
+        (None, _) => format!("Skills ({count})"),
     };
 
     let list = List::new(items)
@@ -167,7 +230,9 @@ fn render_skill_list(f: &mut Frame, state: &AppState, area: Rect) {
         )
         .style(Style::default().fg(Color::White));
 
-    f.render_widget(list, area);
+    // Stateful, so ratatui scrolls the list to keep the selected row on screen. A plain
+    // render_widget drew from the top every frame, and the selection could run off the bottom.
+    f.render_stateful_widget(list, area, &mut state.list_state);
 }
 
 /// Renders the right pane with skill details
@@ -221,7 +286,11 @@ fn render_skill_details(f: &mut Frame, state: &AppState, area: Rect) {
 
 /// Renders the status/help bar at the bottom
 fn render_status_bar(f: &mut Frame, state: &AppState, area: Rect) {
-    let help_text = "↑↓: Navigate | i: Install | d: Desktop | z: Zip | f: Filter | q: Quit";
+    let help_text = if state.filter_editing {
+        "Type to filter | Enter: Keep | Esc: Clear"
+    } else {
+        "↑↓: Navigate | i: Install | d: Desktop zip | z: Zip | f or /: Filter | u: Update | q: Quit"
+    };
 
     let status_line = Line::from(vec![
         Span::styled(&state.status_message, Style::default().fg(Color::Green)),
@@ -239,4 +308,69 @@ fn render_status_bar(f: &mut Frame, state: &AppState, area: Rect) {
         .style(Style::default().fg(Color::White).bg(Color::Black));
 
     f.render_widget(paragraph, area);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn skill(name: &str, description: &str) -> Skill {
+        Skill {
+            name: name.into(),
+            description: description.into(),
+            version: None,
+            path: PathBuf::from(name),
+            source: "local".into(),
+        }
+    }
+
+    fn state() -> AppState {
+        AppState::new(vec![
+            skill("dotnet-guru", "Modern .NET"),
+            skill("python-guru", "Python best practice"),
+            skill("rust-guru", "Rust idioms"),
+        ])
+    }
+
+    #[test]
+    fn filter_is_typed_and_ignores_case() {
+        let mut s = state();
+        s.start_filter();
+        for c in "PYTHON".chars() {
+            s.push_filter_char(c);
+        }
+        let names: Vec<_> = s.filtered_skills().iter().map(|k| k.name.clone()).collect();
+        assert_eq!(names, vec!["python-guru"]);
+        s.finish_filter();
+        assert!(!s.filter_editing);
+        assert_eq!(s.selected_skill().unwrap().name, "python-guru");
+    }
+
+    #[test]
+    fn selection_is_clamped_when_the_filter_narrows() {
+        let mut s = state();
+        s.move_down();
+        s.move_down();
+        assert_eq!(s.selected_index, 2);
+        s.start_filter();
+        s.push_filter_char('d');
+        s.push_filter_char('o');
+        assert_eq!(s.selected_index, 0);
+        assert_eq!(s.list_state.selected(), Some(0));
+        s.push_filter_char('z');
+        assert!(s.selected_skill().is_none());
+        assert_eq!(s.list_state.selected(), None);
+        s.clear_filter();
+        assert_eq!(s.filtered_skills().len(), 3);
+    }
+
+    #[test]
+    fn list_state_follows_the_selection() {
+        let mut s = state();
+        s.move_down();
+        assert_eq!(s.list_state.selected(), Some(1));
+        s.move_up();
+        assert_eq!(s.list_state.selected(), Some(0));
+    }
 }

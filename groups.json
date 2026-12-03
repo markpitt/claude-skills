@@ -48,7 +48,7 @@
       "path": "../claude-skills-gcse-tutors",
       "public_repo": "markpitt/claude-skills-gcse-tutors",
       "title": "GCSE tutors",
-      "summary": "Nine GCSE revision tutors, frozen at the 2026 exam year."
+      "summary": "Nine GCSE revision tutors, for whichever year the student sits."
     }
   ]
 }

@@ -118,3 +118,72 @@ version: 2.0
     let data = fs::read_to_string(skill.path.join("data.txt")).expect("Failed to read data.txt");
     assert_eq!(data, "important data");
 }
+
+fn archive_names(zip_path: &std::path::Path) -> Vec<String> {
+    let mut archive = zip::ZipArchive::new(fs::File::open(zip_path).unwrap()).unwrap();
+    (0..archive.len())
+        .map(|i| archive.by_index(i).unwrap().name().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn test_zip_wraps_everything_in_the_skill_folder() {
+    let src = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let skill = src.path().join("demo");
+    fs::create_dir_all(skill.join("references")).unwrap();
+    fs::create_dir_all(skill.join("__pycache__")).unwrap();
+    fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: demo\ndescription: d\n---\n",
+    )
+    .unwrap();
+    fs::write(skill.join("references/b.md"), "b").unwrap();
+    fs::write(skill.join("references/a.md"), "a").unwrap();
+    fs::write(skill.join("__pycache__/x.pyc"), "x").unwrap();
+
+    let zip_path = skills_tui::zip_skill(&skill, out.path()).unwrap();
+
+    // Files only, under demo/, forward slashes, sorted, junk left out.
+    assert_eq!(
+        archive_names(&zip_path),
+        vec![
+            "demo/SKILL.md",
+            "demo/references/a.md",
+            "demo/references/b.md"
+        ]
+    );
+}
+
+#[test]
+fn test_zip_is_reproducible() {
+    let src = tempfile::tempdir().unwrap();
+    let skill = src.path().join("demo");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: demo\ndescription: d\n---\n",
+    )
+    .unwrap();
+
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let a = fs::read(skills_tui::zip_skill(&skill, first.path()).unwrap()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let b = fs::read(skills_tui::zip_skill(&skill, second.path()).unwrap()).unwrap();
+    assert_eq!(a, b);
+}
+
+#[test]
+fn test_version_written_as_a_number_keeps_its_text() {
+    let src = tempfile::tempdir().unwrap();
+    let skill = src.path().join("demo");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: demo\ndescription: d\nmetadata:\n  version: 2.0\n---\n",
+    )
+    .unwrap();
+    let skills = discover_skills(src.path()).unwrap();
+    assert_eq!(skills[0].version.as_deref(), Some("2.0"));
+}

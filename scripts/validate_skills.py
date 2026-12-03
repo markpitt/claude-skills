@@ -101,6 +101,9 @@ def find_resource_refs(text: str) -> tuple[set[str], set[str]]:
 KEBAB = re.compile(r"^[a-z][a-z0-9-]*$")
 SEMVER = re.compile(r"\d+\.\d+\.\d+")
 FIRST_PERSON = re.compile(r"\b(I|we|our|my)\b", re.IGNORECASE)
+# Quoted example prompts ("should I use", "the agent ignores our conventions") are the user's
+# words, not the description's voice, so they are dropped before the first-person check.
+QUOTED = re.compile(r'"[^"\n]*"|\u201c[^\u201d\n]*\u201d')
 
 # House conventions, not Anthropic requirements. Neither phrasing is mandated
 # by the Agent Skills docs, so both stay warnings.
@@ -202,7 +205,7 @@ def validate_file(path: Path) -> list[Finding]:
             warn("description has no 'Use when' trigger phrase")
         if not EXCLUSION.search(description):
             warn("description has no 'Do NOT use for' exclusion")
-        if FIRST_PERSON.search(description):
+        if FIRST_PERSON.search(QUOTED.sub("", description)):
             warn("description uses first person; prefer third person")
 
     # Every version is full semver, so release notes, catalogues and zips can compare them

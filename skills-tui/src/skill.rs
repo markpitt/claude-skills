@@ -16,13 +16,29 @@ pub struct Skill {
     pub source: String,
 }
 
-/// Frontmatter metadata from SKILL.md
+/// Frontmatter metadata from SKILL.md. Unknown keys (license, allowed-tools, ...) are ignored.
 #[derive(Debug, Deserialize)]
 struct SkillFrontmatter {
     name: String,
     description: String,
+    /// Older skills put the version at the top level; the spec puts it under `metadata`.
     #[serde(default)]
     version: Option<String>,
+    #[serde(default)]
+    metadata: Option<Metadata>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Metadata {
+    #[serde(default)]
+    version: Option<String>,
+}
+
+impl SkillFrontmatter {
+    fn version(self) -> (String, String, Option<String>) {
+        let version = self.metadata.and_then(|m| m.version).or(self.version);
+        (self.name, self.description, version)
+    }
 }
 
 /// Discovers all skills in a given directory
@@ -68,10 +84,12 @@ fn parse_skill_with_source(skill_md_path: &Path, path: PathBuf, source: String) 
     let frontmatter =
         extract_frontmatter(&content).context("Failed to extract frontmatter from SKILL.md")?;
 
+    let (name, description, version) = frontmatter.version();
     Ok(Skill {
-        name: frontmatter.name,
-        description: frontmatter.description,
-        version: frontmatter.version,
+        name,
+        // A folded description keeps its line breaks; the details pane wraps it itself.
+        description: description.split_whitespace().collect::<Vec<_>>().join(" "),
+        version,
         path,
         source,
     })
@@ -96,30 +114,29 @@ pub fn discover_skills_from_sources(sources: Vec<(String, PathBuf)>) -> Result<V
     Ok(skills)
 }
 
-/// Extracts YAML frontmatter from a markdown file
+/// Extracts YAML frontmatter from a markdown file.
+///
+/// The delimiters are lines that are exactly `---` (CRLF tolerated). A `---` inside a value, or a
+/// horizontal rule in the body, is not a delimiter (audit TUI-01, 03/12/2026).
 fn extract_frontmatter(content: &str) -> Result<SkillFrontmatter> {
-    // Look for frontmatter between --- delimiters
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     let lines: Vec<&str> = content.lines().collect();
 
-    if lines.is_empty() || !lines[0].contains("---") {
+    if lines.first().map(|l| l.trim_end()) != Some("---") {
         anyhow::bail!("No frontmatter found");
     }
 
-    // Find the closing --- delimiter
-    let mut end_index = None;
-    for (i, line) in lines.iter().enumerate().skip(1) {
-        if line.contains("---") {
-            end_index = Some(i);
-            break;
-        }
-    }
-
-    let end_index = end_index.context("Unclosed frontmatter")?;
+    let end_index = lines
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, line)| line.trim_end() == "---")
+        .map(|(i, _)| i)
+        .context("Unclosed frontmatter")?;
     let frontmatter_str = lines[1..end_index].join("\n");
 
-    // Parse YAML frontmatter
     let frontmatter: SkillFrontmatter =
-        serde_yaml::from_str(&frontmatter_str).context("Failed to parse YAML frontmatter")?;
+        serde_saphyr::from_str(&frontmatter_str).context("Failed to parse YAML frontmatter")?;
 
     Ok(frontmatter)
 }
@@ -128,40 +145,58 @@ fn extract_frontmatter(content: &str) -> Result<SkillFrontmatter> {
 mod tests {
     use super::*;
 
+    fn parse(content: &str) -> (String, String, Option<String>) {
+        extract_frontmatter(content).unwrap().version()
+    }
+
     #[test]
     fn test_extract_frontmatter_valid() {
-        let content = r#"---
-name: test-skill
-description: A test skill
-version: 1.0
----
-
-# Content
-"#;
-        let fm = extract_frontmatter(content).unwrap();
-        assert_eq!(fm.name, "test-skill");
-        assert_eq!(fm.description, "A test skill");
-        assert_eq!(fm.version, Some("1.0".to_string()));
+        let (name, description, version) = parse(
+            "---\nname: test-skill\ndescription: A test skill\nversion: 1.5\n---\n\n# Content\n",
+        );
+        assert_eq!(name, "test-skill");
+        assert_eq!(description, "A test skill");
+        assert_eq!(version.as_deref(), Some("1.5"));
     }
 
     #[test]
     fn test_extract_frontmatter_without_version() {
-        let content = r#"---
-name: test-skill
-description: A test skill
----
-
-# Content
-"#;
-        let fm = extract_frontmatter(content).unwrap();
-        assert_eq!(fm.name, "test-skill");
-        assert_eq!(fm.description, "A test skill");
-        assert_eq!(fm.version, None);
+        let (name, _, version) = parse("---\nname: test-skill\ndescription: A test skill\n---\n");
+        assert_eq!(name, "test-skill");
+        assert_eq!(version, None);
     }
 
     #[test]
     fn test_extract_frontmatter_invalid() {
-        let content = "# Content without frontmatter";
-        assert!(extract_frontmatter(content).is_err());
+        assert!(extract_frontmatter("# Content without frontmatter").is_err());
+    }
+
+    #[test]
+    fn test_version_under_metadata_wins() {
+        let (_, _, version) = parse(
+            "---\nname: s\ndescription: d\nlicense: Apache-2.0\nmetadata:\n  version: \"2.1.0\"\n  author: someone\n---\n",
+        );
+        assert_eq!(version.as_deref(), Some("2.1.0"));
+    }
+
+    #[test]
+    fn test_folded_description_and_crlf() {
+        let (_, description, _) =
+            parse("---\r\nname: s\r\ndescription: >\r\n  Does a thing --- carefully.\r\n  Use when asked.\r\n---\r\nBody\r\n");
+        assert_eq!(
+            description.trim(),
+            "Does a thing --- carefully. Use when asked."
+        );
+    }
+
+    #[test]
+    fn test_dashes_inside_a_line_are_not_a_delimiter() {
+        let (_, description, _) = parse("---\nname: s\ndescription: \"a --- b\"\n---\n---\n");
+        assert_eq!(description, "a --- b");
+    }
+
+    #[test]
+    fn test_first_line_must_be_exactly_the_delimiter() {
+        assert!(extract_frontmatter("text ---\nname: s\ndescription: d\n---\n").is_err());
     }
 }

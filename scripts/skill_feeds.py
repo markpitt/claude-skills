@@ -3,39 +3,74 @@
 Update skills from configured git repository feeds.
 
 Usage:
-    ./update_feeds.py [--config feeds.json]
+    python scripts/skill_feeds.py [--config feeds.json] [update [--import] | add | list | init]
+
+Renamed from update_feeds.py on 03/12/2026. The public twin held that file as an executable, and
+the release pipeline cannot publish a change to one, so the fixed script ships under a new name.
+
+A feed's name becomes a directory under the cache and its URL reaches `git clone`, so both are
+checked before git runs: names are one plain path segment, URLs are https, ssh or git@ only, the
+`ext` transport is off and `--` ends git's options (audit SEC-03, 03/12/2026). The defaults are the
+seven skill group repositories in groups.json, since the index itself holds no skills, and
+`--import` copies into ~/.claude/skills (or $CLAUDE_CONFIG_DIR/skills), where Claude Code reads them.
 """
 
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
-import sys
-import tempfile
 from pathlib import Path
 from typing import List, Optional
 
+GROUPS_JSON = Path(__file__).resolve().parent.parent / "groups.json"
+FEED_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+FEED_URL = re.compile(r"^(https://|ssh://|git@)\S+$")
 
-DEFAULT_FEEDS_CONFIG = {
-    "feeds": [
-        {
-            "name": "official",
-            "url": "https://github.com/anthropics/skills.git",
-            "enabled": False,
-            "description": "Official Anthropic skills repository"
-        }
-    ],
-    "local_skills_dir": "skills",
-    "cache_dir": ".skill-cache"
-}
+
+def claude_skills_dir() -> Path:
+    """Where Claude Code reads personal skills."""
+    config = os.environ.get("CLAUDE_CONFIG_DIR")
+    return Path(config) / "skills" if config else Path.home() / ".claude" / "skills"
+
+
+def default_config() -> dict:
+    """The seven skill groups from groups.json, enabled."""
+    groups = json.loads(GROUPS_JSON.read_text(encoding="utf-8"))["groups"]
+    return {
+        "feeds": [
+            {
+                "name": g["id"],
+                "url": f"https://github.com/{g['public_repo']}.git",
+                "enabled": True,
+                "description": g["title"],
+            }
+            for g in groups
+        ],
+        "cache_dir": ".skill-cache",
+    }
+
+
+class FeedError(ValueError):
+    """A feed entry that must not reach the filesystem or git."""
+
+
+def validate_feed(name: str, url: str) -> None:
+    if not FEED_NAME.match(name):
+        raise FeedError(
+            f"feed name {name!r} must be lowercase letters, digits, '-' or '_', "
+            "starting with a letter or digit"
+        )
+    if not FEED_URL.match(url):
+        raise FeedError(f"feed URL {url!r} must start with https://, ssh:// or git@")
 
 
 def load_config(config_path: Path) -> dict:
     """Load feeds configuration."""
     if config_path.exists():
         return json.loads(config_path.read_text())
-    return DEFAULT_FEEDS_CONFIG
+    return default_config()
 
 
 def save_config(config: dict, config_path: Path):
@@ -44,25 +79,31 @@ def save_config(config: dict, config_path: Path):
 
 
 def clone_or_update_repo(url: str, cache_dir: Path, name: str) -> Optional[Path]:
-    """Clone or update a git repository."""
+    """Clone or update a git repository, after checking the feed is safe to hand to git."""
+    try:
+        validate_feed(name, url)
+    except FeedError as e:
+        print(f"  ✗ Skipped: {e}")
+        return None
     repo_dir = cache_dir / name
-    
+    git = ["git", "-c", "protocol.ext.allow=never"]
+
     try:
         if repo_dir.exists():
             print(f"  Updating {name}...")
             subprocess.run(
-                ["git", "-C", str(repo_dir), "pull", "--ff-only"],
+                [*git, "-C", str(repo_dir), "pull", "--ff-only"],
                 check=True,
                 capture_output=True,
-                text=True
+                text=True,
             )
         else:
             print(f"  Cloning {name}...")
             subprocess.run(
-                ["git", "clone", "--depth", "1", url, str(repo_dir)],
+                [*git, "clone", "--depth", "1", "--", url, str(repo_dir)],
                 check=True,
                 capture_output=True,
-                text=True
+                text=True,
             )
         return repo_dir
     except subprocess.CalledProcessError as e:
@@ -87,6 +128,7 @@ def discover_skills_in_repo(repo_dir: Path) -> List[Path]:
 def import_skill(skill_path: Path, target_dir: Path, overwrite: bool = False) -> bool:
     """Import a skill into the local skills directory."""
     skill_name = skill_path.name
+    target_dir.mkdir(parents=True, exist_ok=True)
     target_path = target_dir / skill_name
     
     if target_path.exists():
@@ -96,7 +138,8 @@ def import_skill(skill_path: Path, target_dir: Path, overwrite: bool = False) ->
             print(f"    Skipping {skill_name} (already exists)")
             return False
     
-    shutil.copytree(skill_path, target_path)
+    # symlinks=True copies a link as a link, so it cannot pull files in from elsewhere.
+    shutil.copytree(skill_path, target_path, symlinks=True)
     print(f"    ✓ Imported {skill_name}")
     return True
 
@@ -108,9 +151,11 @@ def update_feeds(config_path: Path, import_all: bool = False, overwrite: bool = 
     cache_dir = Path(config.get("cache_dir", ".skill-cache"))
     cache_dir.mkdir(parents=True, exist_ok=True)
     
-    local_skills_dir = Path(config.get("local_skills_dir", "skills"))
+    local_skills_dir = Path(config.get("local_skills_dir") or claude_skills_dir()).expanduser()
     
-    enabled_feeds = [f for f in config.get("feeds", []) if f.get("enabled", True)]
+    enabled_feeds = [
+        f for f in config.get("feeds", []) if f.get("enabled", True) and f.get("url")
+    ]
     
     if not enabled_feeds:
         print("No enabled feeds found.")
@@ -125,6 +170,8 @@ def update_feeds(config_path: Path, import_all: bool = False, overwrite: bool = 
     for feed in enabled_feeds:
         name = feed["name"]
         url = feed["url"]
+        if not url:
+            continue  # the "local" entry the TUI uses; nothing to fetch
         description = feed.get("description", "")
         
         print(f"Feed: {name}")
@@ -149,13 +196,18 @@ def update_feeds(config_path: Path, import_all: bool = False, overwrite: bool = 
         print()
     
     if import_all:
-        print(f"Imported {total_imported} skill(s)")
+        print(f"Imported {total_imported} skill(s) into {local_skills_dir}")
     else:
         print("Use --import to import skills from feeds")
 
 
 def add_feed(config_path: Path, name: str, url: str, description: str = ""):
     """Add a new feed to configuration."""
+    try:
+        validate_feed(name, url)
+    except FeedError as e:
+        print(f"✗ {e}")
+        raise SystemExit(1)
     config = load_config(config_path)
     
     # Check if feed already exists
@@ -242,7 +294,7 @@ def main():
         if args.config.exists():
             print(f"Config file already exists: {args.config}")
         else:
-            save_config(DEFAULT_FEEDS_CONFIG, args.config)
+            save_config(default_config(), args.config)
             print(f"✓ Created {args.config}")
     else:
         # Default to update if no command

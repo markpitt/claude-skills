@@ -2,17 +2,18 @@ name: Documentation
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [main]
     paths:
       - 'skills-tui/**'
       - '.github/workflows/docs.yml'
   pull_request:
-    branches: [ main, develop ]
     paths:
       - 'skills-tui/**'
+      - '.github/workflows/docs.yml'
 
 # Builds the skills-tui API docs and keeps them as a run artifact. It no longer deploys them:
 # GitHub Pages here is the skills site (deploy-pages.yml), and the token is read-only.
+# Stable Rust and the runner's rustup since 03/12/2026, actions pinned by SHA (audit CI-02).
 permissions:
   contents: read
 
@@ -24,36 +25,34 @@ jobs:
   docs:
     name: Build Documentation
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: nightly
+        run: rustup toolchain install stable --profile minimal && rustup default stable
 
-      - name: Cache cargo registry
-        uses: actions/cache@v3
+      - name: Cache cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cargo/registry
-          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Cache cargo index
-        uses: actions/cache@v3
-        with:
-          path: ~/.cargo/git
-          key: ${{ runner.os }}-cargo-git-${{ hashFiles('**/Cargo.lock') }}
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            skills-tui/target
+          key: ${{ runner.os }}-cargo-docs-${{ hashFiles('skills-tui/Cargo.lock') }}
 
       - name: Build documentation
-        run: cd skills-tui && cargo doc --no-deps --document-private-items
+        working-directory: skills-tui
+        run: cargo doc --locked --no-deps --document-private-items
 
       - name: Add redirect index.html
-        run: |
-          cd skills-tui/target/doc
-          echo '<meta http-equiv="refresh" content="0;url=skills_tui/index.html">' > index.html
+        working-directory: skills-tui/target/doc
+        run: echo '<meta http-equiv="refresh" content="0;url=skills_tui/index.html">' > index.html
 
       - name: Upload documentation artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: documentation
           path: skills-tui/target/doc/

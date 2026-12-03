@@ -157,24 +157,26 @@ def check(skills_root: Path | list[Path], licence_text: str) -> list[str]:
 
 
 def add_licence_key(skill_md: Path) -> bool:
-    """Insert `license:` after `description:`, preserving the rest verbatim."""
+    """Insert `license:` after the whole `description:` value, preserving the rest verbatim.
+
+    The value may be a folded or literal block (`description: >`) or a plain scalar that wraps,
+    so every indented or blank line after the key belongs to it. Inserting straight after the
+    `description:` line would land inside the block and corrupt it (audit TUI-03, 03/12/2026).
+    """
     text = skill_md.read_text(encoding="utf-8")
     if frontmatter(skill_md).get("license") == LICENCE_ID:
         return False
     head, fm, body = text.split("---", 2)
-    lines = fm.strip("\n").splitlines()
-    out, inserted = [], False
-    for line in lines:
-        if line.startswith("license:"):
-            continue
-        out.append(line)
-        # after the description block, which may wrap onto indented lines
-        if not inserted and line.startswith("description:"):
-            out.append(f"license: {LICENCE_ID}")
-            inserted = True
-    if not inserted:
-        out.append(f"license: {LICENCE_ID}")
-    skill_md.write_text(f"{head}---\n" + "\n".join(out) + f"\n---{body}", encoding="utf-8")
+    lines = [line for line in fm.strip("\n").splitlines() if not line.startswith("license:")]
+    at = len(lines)
+    for i, line in enumerate(lines):
+        if line.startswith("description:"):
+            at = i + 1
+            while at < len(lines) and (not lines[at].strip() or lines[at][:1] in (" ", "\t")):
+                at += 1
+            break
+    lines.insert(at, f"license: {LICENCE_ID}")
+    skill_md.write_text(f"{head}---\n" + "\n".join(lines) + f"\n---{body}", encoding="utf-8")
     return True
 
 

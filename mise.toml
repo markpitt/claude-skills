@@ -91,11 +91,6 @@ description = "Initialize a new skill"
 run = "python scripts/init_skill.py"
 usage = "mise run skill:init <skill-name> --path <output-dir>"
 
-[tasks."skill:package"]
-description = "Package a skill for distribution"
-run = "python scripts/package_skill.py"
-usage = "mise run skill:package <skill-path> [output-dir]"
-
 [tasks."skill:validate"]
 description = "Validate all skills: frontmatter, naming, resource references"
 run = "uv run --with pyyaml python scripts/validate_skills.py"
@@ -138,8 +133,14 @@ run = "uv run --with pyyaml python scripts/sync_skill_packaging.py --check"
 
 [tasks."skill:test:validation"]
 description = "Unit tests for the validator and prompt loader (no network, no model)"
-run = "uv run --with pytest --with pyyaml python -m pytest tests/validation/ -q"
+run = '''
+[ -d tests ] || { echo "tests/ is kept in the private monorepo and is not in this repository, so there is nothing to run."; exit 0; }
+uv run --with pytest --with pyyaml python -m pytest tests/validation/ -q
+'''
 
+# tests/ stays in the private monorepo and does not ship to markpitt/claude-skills, so every task
+# that reads it says so and exits 0 in a public clone rather than failing (audit TUI-03, 03/12/2026).
+#
 # Everything below needs a local Ollama or a GITHUB_TOKEN and takes minutes
 # rather than seconds, so none of it is wired into `ci`. Run it deliberately.
 # Trigger and quality coverage is 40 of 42 skills; see tests/README.md.
@@ -150,18 +151,27 @@ run = "bash scripts/skill_test_static.sh"
 
 [tasks."skill:test:triggers"]
 description = "PromptFoo trigger tests: does the skill activate on the right prompts?"
-run = "bash scripts/promptfoo/run_skill_suite.sh triggers"
+run = '''
+[ -d tests ] || { echo "tests/ is kept in the private monorepo and is not in this repository, so there is nothing to run."; exit 0; }
+bash scripts/promptfoo/run_skill_suite.sh triggers
+'''
 
 [tasks."skill:test:triggers:skill"]
 description = "PromptFoo trigger tests for one skill"
 usage = '''
 arg "<skill>" help="Skill name in kebab-case, e.g. rust-guru"
 '''
-run = "bash scripts/promptfoo/run_skill_suite.sh triggers \"${usage_skill?}\""
+run = '''
+[ -d tests ] || { echo "tests/ is kept in the private monorepo and is not in this repository, so there is nothing to run."; exit 0; }
+bash scripts/promptfoo/run_skill_suite.sh triggers "${usage_skill?}"
+'''
 
 [tasks."skill:test:quality"]
 description = "DeepEval output quality tests (needs Ollama or GITHUB_TOKEN)"
-run = "uv run pytest tests/eval/ -v --tb=short"
+run = '''
+[ -d tests ] || { echo "tests/ is kept in the private monorepo and is not in this repository, so there is nothing to run."; exit 0; }
+uv run pytest tests/eval/ -v --tb=short
+'''
 
 [tasks."skill:test:quality:skill"]
 description = "DeepEval output quality tests for one skill"
@@ -169,17 +179,24 @@ usage = '''
 arg "<skill>" help="Skill name in kebab-case, e.g. tdd-guru"
 '''
 run = '''
+[ -d tests ] || { echo "tests/ is kept in the private monorepo and is not in this repository, so there is nothing to run."; exit 0; }
 test_name="$(printf '%s' "${usage_skill?}" | tr '-' '_')"
 uv run pytest "tests/eval/test_${test_name}.py" -v --tb=short
 '''
 
 [tasks."skill:snapshot:update"]
 description = "Write the snapshot baseline from the latest PromptFoo results"
-run = "bash scripts/promptfoo/run_skill_suite.sh snapshot"
+run = '''
+[ -d tests ] || { echo "tests/ is kept in the private monorepo and is not in this repository, so there is nothing to run."; exit 0; }
+bash scripts/promptfoo/run_skill_suite.sh snapshot
+'''
 
 [tasks."skill:snapshot:compare"]
 description = "Compare against the snapshot baseline to detect output drift"
-run = "uv run python tests/snapshots/compare.py"
+run = '''
+[ -d tests ] || { echo "tests/ is kept in the private monorepo and is not in this repository, so there is nothing to run."; exit 0; }
+uv run python tests/snapshots/compare.py
+'''
 
 [tasks."skill:list"]
 description = "List all available skills"
@@ -211,7 +228,7 @@ run = "node scripts/build-docs.js"
 
 [tasks."git:feed"]
 description = "Update skills from git repositories"
-run = "python scripts/update_feeds.py"
+run = "python3 scripts/skill_feeds.py"
 
 [tasks.ci]
 description = "Run all CI checks"

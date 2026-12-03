@@ -89,3 +89,72 @@ version: 1.0
     let ref_content = fs::read_to_string(skill.path.join("resources/reference.md")).unwrap();
     assert_eq!(ref_content, "Reference material");
 }
+
+fn write_skill(parent: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let dir = parent.join(name);
+    fs::create_dir_all(dir.join("references")).unwrap();
+    fs::write(
+        dir.join("SKILL.md"),
+        format!("---\nname: {name}\ndescription: d\n---\n"),
+    )
+    .unwrap();
+    fs::write(dir.join("references/a.md"), "a").unwrap();
+    dir
+}
+
+#[test]
+fn test_install_copies_into_the_destination() {
+    let src = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let skill = write_skill(src.path(), "demo");
+
+    let installed = skills_tui::install_to_claude_code(&skill, Some(dest.path())).unwrap();
+
+    assert_eq!(installed, dest.path().join("demo"));
+    assert_eq!(
+        fs::read_to_string(installed.join("references/a.md")).unwrap(),
+        "a"
+    );
+    // No staging directory left behind.
+    assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn test_reinstall_replaces_the_old_copy_whole() {
+    let src = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let skill = write_skill(src.path(), "demo");
+    skills_tui::install_to_claude_code(&skill, Some(dest.path())).unwrap();
+
+    // Upstream drops a file; the reinstalled copy must drop it too.
+    fs::remove_file(skill.join("references/a.md")).unwrap();
+    let installed = skills_tui::install_to_claude_code(&skill, Some(dest.path())).unwrap();
+
+    assert!(!installed.join("references/a.md").exists());
+    assert!(installed.join("SKILL.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_install_does_not_follow_symlinks() {
+    let src = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("secret"), "s").unwrap();
+    let skill = write_skill(src.path(), "demo");
+    std::os::unix::fs::symlink(outside.path().join("secret"), skill.join("link")).unwrap();
+
+    let installed = skills_tui::install_to_claude_code(&skill, Some(dest.path())).unwrap();
+
+    assert!(!installed.join("link").exists());
+}
+
+#[test]
+fn test_default_skills_dir_is_the_one_claude_code_reads() {
+    // ~/.claude/skills, or $CLAUDE_CONFIG_DIR/skills, never ~/.config/claude/skills (audit TUI-01).
+    let dir = skills_tui::get_claude_code_skills_dir().unwrap();
+    match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
+        Some(config) => assert_eq!(dir, std::path::PathBuf::from(config).join("skills")),
+        None => assert!(dir.ends_with(".claude/skills"), "{}", dir.display()),
+    }
+}
