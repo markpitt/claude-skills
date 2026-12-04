@@ -9,6 +9,8 @@ The Claude Skills I use, packaged so you can drop them into Claude Code or Claud
 
 This repository holds no skills itself. It links the groups, builds one zip per skill for each release, publishes the [skills site](https://markpitt.dev/claude-skills/), and keeps the shared toolchain: the validator, the packaging scripts and skills-tui.
 
+claude-skills is my own project. It isn't made, endorsed or supported by Anthropic. Claude is a trademark of Anthropic.
+
 ## The groups
 
 | Group | Skills | What it covers |
@@ -19,7 +21,7 @@ This repository holds no skills itself. It links the groups, builds one zip per 
 | [API skills](https://github.com/markpitt/claude-skills-api) | 6 | Working with REST APIs: GitHub, Microsoft Graph, Home Assistant, FreeAgent, AdGuard Home and Dokploy. |
 | [AI engineering](https://github.com/markpitt/claude-skills-ai-engineering) | 20 | Building with and around models: agent patterns, coding agent setup and sandboxing, fine-tuning data and project kickoff. |
 | [Developer environment](https://github.com/markpitt/claude-skills-dev-environment) | 14 | Tooling around the code: mise, devcontainers, terminal multiplexers, git protection, hosting and markdown. |
-| [GCSE tutors](https://github.com/markpitt/claude-skills-gcse-tutors) | 9 | Nine GCSE revision tutors, frozen at the 2026 exam year. |
+| [GCSE tutors](https://github.com/markpitt/claude-skills-gcse-tutors) | 9 | Nine GCSE revision tutors, for whichever year the student sits. |
 
 Every skill, with a one-line summary, is in [CATALOGUE.md](CATALOGUE.md) and on the [site](https://markpitt.dev/claude-skills/).
 
@@ -33,6 +35,15 @@ For every project on this machine:
 curl -LO https://github.com/markpitt/claude-skills/releases/latest/download/skill-name.zip
 unzip skill-name.zip -d ~/.claude/skills/
 ```
+
+To check the zip first, compare it with the release's `manifest.json`, which lists the SHA-256 of every archive. Run this before `unzip`; it prints `skill-name.zip: OK` or fails:
+
+```bash
+curl -LO https://github.com/markpitt/claude-skills/releases/latest/download/manifest.json
+jq -r '.skills[] | select(.file == "skill-name.zip") | "\(.sha256)  \(.file)"' manifest.json | sha256sum -c -
+```
+
+On macOS, use `shasum -a 256 -c -` in place of `sha256sum -c -`.
 
 For one project only, unzip into that project's `.claude/skills/` instead. Claude Code picks the skill up at the start of the next session. For Claude Desktop, upload the zip under Settings, Capabilities, Skills.
 

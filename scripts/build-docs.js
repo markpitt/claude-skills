@@ -29,6 +29,12 @@ const SITE_HOME = 'https://markpitt.dev';
 // Where GitHub Pages serves this site. Only the 404 page needs it: that one page is served at any
 // depth, so its links cannot be relative.
 const SITE_BASE = '/claude-skills/';
+// The site's absolute address, for canonical links, Open Graph tags and sitemap.xml (audit WEB-03).
+const SITE_URL = `${SITE_HOME}${SITE_BASE}`;
+// The main site's share card; this site has none of its own.
+const OG_IMAGE = `${SITE_HOME}/og-image.png`;
+// Wording agreed in D2 of docs/plans/2026-12-03-external-audit-fixes.md (audit LEG-01).
+const INDEPENDENCE = "claude-skills is my own project. It isn't made, endorsed or supported by Anthropic. Claude is a trademark of Anthropic.";
 
 const REPO_ROOT = path.join(__dirname, '..');
 const LOCAL_SKILLS_DIR = path.join(REPO_ROOT, 'skills');
@@ -234,6 +240,8 @@ function inline(text, links = '') {
             const target = ctx.href(href.replace(/&amp;/g, '&'));
             return target ? `<a href="${esc(target)}">${label}</a>` : label;
         })
+        // CommonMark autolinks, `<https://...>`: after esc() they read &lt;...&gt;.
+        .replace(/&lt;(https?:\/\/[^\s<>]+?)&gt;/g, '<a href="$1">$1</a>')
         .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
         .replace(/(^|[^\w*])\*([^*\s][^*]*?)\*(?!\w)/g, '$1<em>$2</em>');
     return s
@@ -253,6 +261,12 @@ function markdownToHtml(markdown, links = '') {
     const base = links;
     const lines = markdown.replace(/\r\n/g, '\n').split('\n');
     const out = [];
+    // Code blocks and tables scroll sideways, so each is a focusable, named region (keyboard users
+    // in Safari can only scroll what takes focus). The name is the heading above it, numbered when
+    // a heading has more than one, so no two regions on a page share a name.
+    const regions = [];
+    let section = '';
+    const region = (kind) => { regions.push(`${kind}${section ? `: ${section}` : ''}`); return `\u0002${regions.length - 1}\u0002`; };
     let i = 0;
     const isBlockStart = (l) => /^(#{1,6}\s|```|>\s?|\s*[-*]\s|\s*\d+[.)]\s|\|)/.test(l);
     while (i < lines.length) {
@@ -265,13 +279,14 @@ function markdownToHtml(markdown, links = '') {
             while (i < lines.length && !/^```/.test(lines[i])) body.push(lines[i++]);
             i++;
             const lang = fence[1].toLowerCase();
-            out.push(`<pre><code${lang ? ` class="language-${esc(lang)}"` : ''}>${highlight(body.join('\n'), lang)}</code></pre>`);
+            out.push(`<pre ${region('Code')}><code${lang ? ` class="language-${esc(lang)}"` : ''}>${highlight(body.join('\n'), lang)}</code></pre>`);
             continue;
         }
         const heading = line.match(/^(#{1,6})\s+(.*)$/);
         if (heading) {
             // The page's own h1 is the skill name, so SKILL.md headings start at h2.
             const level = Math.min(6, heading[1].length + 1);
+            section = heading[2].replace(/\s+#+\s*$/, '').replace(/[`*]/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').trim();
             out.push(`<h${level}>${inline(heading[2].replace(/\s+#+\s*$/, ''), base)}</h${level}>`);
             i++;
             continue;
@@ -281,9 +296,11 @@ function markdownToHtml(markdown, links = '') {
             while (i < lines.length && /^\|/.test(lines[i])) rows.push(lines[i++]);
             const cells = (r) => r.replace(/^\||\|\s*$/g, '').split('|').map(c => c.trim());
             const hasHead = rows.length > 1 && /^\|?\s*:?-{2,}/.test(rows[1]);
-            const head = hasHead ? `<thead><tr>${cells(rows[0]).map(c => `<th>${inline(c, base)}</th>`).join('')}</tr></thead>` : '';
+            // An empty corner cell (a comparison table's `| | A | B |`) is a td, not a th: a header
+            // cell with no text names nothing, and screen readers announce it as a blank header.
+            const head = hasHead ? `<thead><tr>${cells(rows[0]).map(c => c ? `<th>${inline(c, base)}</th>` : '<td></td>').join('')}</tr></thead>` : '';
             const body = (hasHead ? rows.slice(2) : rows).map(r => `<tr>${cells(r).map(c => `<td>${inline(c, base)}</td>`).join('')}</tr>`).join('');
-            out.push(`<div class="table-wrap"><table>${head}<tbody>${body}</tbody></table></div>`);
+            out.push(`<div class="table-wrap" ${region('Table')}><table>${head}<tbody>${body}</tbody></table></div>`);
             continue;
         }
         if (/^>\s?/.test(line)) {
@@ -311,7 +328,19 @@ function markdownToHtml(markdown, links = '') {
         while (i < lines.length && lines[i].trim() && !(para.length && isBlockStart(lines[i]))) para.push(lines[i++].trim());
         out.push(`<p>${inline(para.join(' '), base)}</p>`);
     }
-    return out.join('\n');
+    const seen = new Map();
+    const total = (name) => regions.filter(r => r === name).length;
+    return out.join('\n').replace(/\u0002(\d+)\u0002/g, (_, n) => {
+        const name = regions[+n];
+        const count = (seen.get(name) || 0) + 1;
+        seen.set(name, count);
+        return scrollRegion(total(name) > 1 ? `${name} (${count})` : name);
+    });
+}
+
+/** The attributes that make a sideways-scrolling block reachable by keyboard and named. */
+function scrollRegion(name) {
+    return `tabindex="0" role="region" aria-label="${esc(name)}"`;
 }
 
 /** The first sentence of a description, for the catalogue rows. */
@@ -498,38 +527,47 @@ const ICONS = {
 
 const THEME_SCRIPT = `<script>
 (() => {
-  // The same control as the main site (markpitt.github.io Base.astro): one origin, one
-  // \`theme\` key. Light and dark are stored; system is the key's absence. The cycle is
-  // system, light, dark, as there.
+  // The shared chrome kit's ThemeScript.astro, as on the main site: one origin, one \`theme\`
+  // key. Light and dark are stored and set [data-theme]; system is the key's absence and REMOVES
+  // [data-theme], so tokens.css follows prefers-color-scheme on its own, with or without this
+  // script (audit WEB-01, 03/12/2026). The cycle is light, dark, system, as in the kit.
+  const KEY = 'theme';
+  const CYCLE = ['light', 'dark', 'system'];
+  const LABELS = { light: 'Light', dark: 'Dark', system: 'System' };
   const root = document.documentElement;
-  const media = matchMedia('(prefers-color-scheme: light)');
-  const order = ['system', 'light', 'dark'];
-  let choice = 'system';
-  try {
-    const stored = localStorage.getItem('theme');
-    if (stored === 'light' || stored === 'dark') choice = stored;
-  } catch (e) {}
-  const apply = () => {
-    root.dataset.theme = choice === 'system' ? (media.matches ? 'light' : 'dark') : choice;
-    const b = document.querySelector('[data-theme-toggle]');
-    if (!b) return;
-    const next = order[(order.indexOf(choice) + 1) % order.length];
-    const word = (t) => t[0].toUpperCase() + t.slice(1);
-    b.dataset.themeState = choice;
-    b.setAttribute('aria-label', 'Theme: ' + word(choice) + '. Press for ' + word(next) + '.');
+  const stored = () => {
+    try {
+      const value = localStorage.getItem(KEY);
+      return value === 'light' || value === 'dark' ? value : 'system';
+    } catch (e) {
+      return 'system';
+    }
   };
-  apply();
-  media.addEventListener('change', apply);
+  const apply = (choice) => {
+    if (choice === 'system') root.removeAttribute('data-theme');
+    else root.setAttribute('data-theme', choice);
+  };
+  const next = (choice) => CYCLE[(CYCLE.indexOf(choice) + 1) % CYCLE.length];
+  apply(stored());
   addEventListener('DOMContentLoaded', () => {
-    apply();
-    document.querySelector('[data-theme-toggle]')?.addEventListener('click', () => {
-      choice = order[(order.indexOf(choice) + 1) % order.length];
+    const button = document.querySelector('[data-theme-toggle]');
+    if (!button) return;
+    const label = (choice) => {
+      button.dataset.themeState = choice;
+      button.setAttribute('aria-label', 'Theme: ' + LABELS[choice] + '. Press for ' + LABELS[next(choice)] + '.');
+    };
+    button.addEventListener('click', () => {
+      // The button's own state, not storage, decides the next step, so the cycle still works
+      // when storage throws.
+      const choice = next(button.dataset.themeState);
       try {
-        if (choice === 'system') localStorage.removeItem('theme');
-        else localStorage.setItem('theme', choice);
+        if (choice === 'system') localStorage.removeItem(KEY);
+        else localStorage.setItem(KEY, choice);
       } catch (e) {}
-      apply();
+      apply(choice);
+      label(choice);
     });
+    label(stored());
   });
 })();
 </script>`;
@@ -567,13 +605,29 @@ const SITE_NAV = [
 ];
 
 /** The page frame every page shares. `depth` is how far below docs/ the page sits; `root`, when
- * given, replaces the relative prefix with an absolute one. `head` adds to the <head>. */
-function layout({ title, description, depth = 0, current = '', body, root, head = '' }) {
+ * given, replaces the relative prefix with an absolute one. `head` adds to the <head>. `url` is
+ * the page's path under the site (`''` for the index), for its canonical link and Open Graph
+ * tags; the 404 page passes none, since it has no address of its own. */
+function layout({ title, description, depth = 0, current = '', body, root, head = '', url }) {
     const up = root ?? '../'.repeat(depth);
+    // The index by its directory URL, never index.html, so search engines see one address.
+    const home = up || './';
     const navLink = (href, label, key) =>
-        `<a href="${up}${href}"${current === key ? ' aria-current="page"' : ''}>${label}</a>`;
+        `<a href="${home}${href}"${current === key ? ' aria-current="page"' : ''}>${label}</a>`;
+    const meta = url === undefined ? '' : [
+        `<link rel="canonical" href="${esc(SITE_URL + url)}">`,
+        `<meta property="og:title" content="${esc(title)}">`,
+        description ? `<meta property="og:description" content="${esc(description)}">` : '',
+        '<meta property="og:type" content="website">',
+        `<meta property="og:url" content="${esc(SITE_URL + url)}">`,
+        `<meta property="og:image" content="${OG_IMAGE}">`,
+        '<meta name="twitter:card" content="summary_large_image">',
+        `<meta name="twitter:title" content="${esc(title)}">`,
+        description ? `<meta name="twitter:description" content="${esc(description)}">` : '',
+        `<meta name="twitter:image" content="${OG_IMAGE}">`,
+    ].filter(Boolean).join('\n') + '\n';
     return `<!DOCTYPE html>
-<html lang="en-GB" data-theme="dark">
+<html lang="en-GB">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -583,7 +637,7 @@ ${description ? `<meta name="description" content="${esc(description)}">` : ''}
 <link rel="stylesheet" href="${up}fonts.css">
 <link rel="stylesheet" href="${up}tokens.css">
 <link rel="stylesheet" href="${up}style.css">
-${head}${THEME_SCRIPT}
+${meta}${head}${THEME_SCRIPT}
 </head>
 <body class="cs-site">
 <a class="skip" href="#main">Skip to the content</a>
@@ -595,7 +649,7 @@ ${head}${THEME_SCRIPT}
         <summary class="nav-menu-toggle" aria-label="Menu">${ICONS.icon('hamburger', 'i-open')}${ICONS.icon('nav-close', 'i-close')}</summary>
         <ul class="nav-menu-links">
           ${SITE_NAV.map(([id, label]) => `<li><a href="${SITE_HOME}/#${id}">${label}</a></li>`).join('\n          ')}
-          <li><a href="${up}index.html" aria-current="true">Skills</a></li>
+          <li><a href="${home}" aria-current="page">Skills</a></li>
           <li><a href="${SITE_HOME}/projects/">Projects</a></li>
         </ul>
       </details>
@@ -605,10 +659,10 @@ ${head}${THEME_SCRIPT}
 </header>
 <div class="cs-sub">
   <div class="wrap">
-    <a class="product" href="${up}index.html">claude-skills</a>
+    <a class="product" href="${home}">claude-skills</a>
     <nav aria-label="claude-skills">
-      ${navLink('index.html#groups', 'Groups', 'groups')}
-      ${navLink('index.html#skills', 'All skills', 'skills')}
+      ${navLink('#groups', 'Groups', 'groups')}
+      ${navLink('#skills', 'All skills', 'skills')}
       ${navLink('getting-started.html', 'Install', 'install')}
       <a href="${REPO_URL}">GitHub</a>
     </nav>
@@ -621,6 +675,7 @@ ${body}
   <div class="wrap">
     <a href="${SITE_HOME}/">Mark Pitt</a>
     <span>Apache-2.0 · <a href="${REPO_URL}">${REPO}</a></span>
+    <p class="foot-note">${esc(INDEPENDENCE)}</p>
   </div>
 </footer>
 ${MENU_SCRIPT}
@@ -742,8 +797,9 @@ function generateIndexPage(skills, groups) {
 ${FILTER_SCRIPT}`;
 
     return layout({
-        title: 'claude-skills · Mark Pitt',
+        title: 'Mark Pitt: claude-skills',
         description: `The Claude Skills I use, in ${groupCount} groups: ${skills.length} skills for Claude Code and Claude Desktop.`,
+        url: '',
         body,
     });
 }
@@ -759,8 +815,8 @@ function generateSkillPage(skill, skills) {
     const body = `
   <div class="wrap">
     <ol class="crumbs">
-      <li><a href="../index.html">claude-skills</a></li>
-      ${g ? `<li><a href="../index.html#${esc(g.id)}">${esc(g.title)}</a></li>` : ''}
+      <li><a href="../">claude-skills</a></li>
+      ${g ? `<li><a href="../#${esc(g.id)}">${esc(g.title)}</a></li>` : ''}
       <li aria-current="page">${esc(skill.path)}</li>
     </ol>
     <header class="skill-head">
@@ -791,7 +847,7 @@ ${markdownToHtml(skill.content, linkContext(skill, 'SKILL.md', skills))}
         </section>
         <section aria-labelledby="install-title">
           <h2 id="install-title">Install</h2>
-<pre><code>curl -LO ${esc(zip)}
+<pre ${scrollRegion('Code: install this skill')}><code>curl -LO ${esc(zip)}
 unzip ${esc(skill.path)}.zip -d ~/.claude/skills/</code></pre>
           <p>For one project only, unzip into <code>.claude/skills/</code>. For Claude Desktop, upload the zip under Settings, Capabilities, Skills. Checksums are in <a href="${DOWNLOAD_BASE}/manifest.json">manifest.json</a>.</p>
         </section>
@@ -809,9 +865,10 @@ unzip ${esc(skill.path)}.zip -d ~/.claude/skills/</code></pre>
   </div>`;
 
     return layout({
-        title: `${skill.name} · claude-skills`,
+        title: `Mark Pitt: claude-skills · ${skill.name}`,
         description: firstSentence(skill.description, 155),
         depth: 1,
+        url: `skills/${skill.path}.html`,
         body,
     });
 }
@@ -822,7 +879,7 @@ function codeView(file) {
     const numbers = Array.from({ length: file.lines }, (_, i) => i + 1).join('\n');
     return `<div class="code-view">
 <pre class="gutter" aria-hidden="true">${numbers}</pre>
-<pre class="code" tabindex="0" aria-label="${esc(file.rel)}, ${plural(file.lines, 'line')}"><code class="language-${esc(file.lang)}">${highlight(text, file.lang)}</code></pre>
+<pre class="code" tabindex="0" role="region" aria-label="${esc(file.rel)}, ${plural(file.lines, 'line')}"><code class="language-${esc(file.lang)}">${highlight(text, file.lang)}</code></pre>
 </div>`;
 }
 
@@ -841,7 +898,7 @@ function generateFilePage(skill, file, skills) {
     if (file.lang === 'markdown') {
         const { metadata, content: body } = parseFrontmatter(file.text);
         const front = body === file.text ? '' : file.text.slice(0, file.text.length - body.length).replace(/\n+$/, '');
-        content = `${front ? `<pre><code class="language-yaml">${highlight(front, 'yaml')}</code></pre>\n` : ''}<div class="prose">
+        content = `${front ? `<pre ${scrollRegion('Code: frontmatter')}><code class="language-yaml">${highlight(front, 'yaml')}</code></pre>\n` : ''}<div class="prose">
 ${markdownToHtml(body, linkContext(skill, file.rel, skills))}
 </div>`;
         note = metadata && front ? 'Markdown, rendered, with its frontmatter' : 'Markdown, rendered';
@@ -853,8 +910,8 @@ ${markdownToHtml(body, linkContext(skill, file.rel, skills))}
     const body = `
   <div class="wrap">
     <ol class="crumbs">
-      <li><a href="${up}index.html">claude-skills</a></li>
-      ${g ? `<li><a href="${up}index.html#${esc(g.id)}">${esc(g.title)}</a></li>` : ''}
+      <li><a href="${up}">claude-skills</a></li>
+      ${g ? `<li><a href="${up}#${esc(g.id)}">${esc(g.title)}</a></li>` : ''}
       <li><a href="${esc(relLink(fromDir, pagePath(skill, 'SKILL.md')))}">${esc(skill.path)}</a></li>
       <li aria-current="page">${esc(file.rel)}</li>
     </ol>
@@ -886,9 +943,10 @@ ${markdownToHtml(body, linkContext(skill, file.rel, skills))}
   </div>`;
 
     return layout({
-        title: `${file.rel} · ${skill.path} · claude-skills`,
+        title: `Mark Pitt: claude-skills · ${skill.path} · ${file.rel}`,
         description: `${file.rel}, a file in the ${skill.path} skill.`,
         depth,
+        url: `skills/${pagePath(skill, file.rel)}`,
         body,
     });
 }
@@ -897,7 +955,7 @@ function generateGettingStartedPage(groups) {
     const body = `
   <div class="wrap">
     <ol class="crumbs">
-      <li><a href="index.html">claude-skills</a></li>
+      <li><a href="./">claude-skills</a></li>
       <li aria-current="page">Install</li>
     </ol>
     <header class="skill-head">
@@ -908,7 +966,7 @@ function generateGettingStartedPage(groups) {
       <article class="prose">
         <h2>Claude Code</h2>
         <p>For every project on this machine, unzip into <code>~/.claude/skills/</code>:</p>
-<pre><code>curl -LO ${DOWNLOAD_BASE}/skill-name.zip
+<pre ${scrollRegion('Code: Claude Code')}><code>curl -LO ${DOWNLOAD_BASE}/skill-name.zip
 unzip skill-name.zip -d ~/.claude/skills/</code></pre>
         <p>For one project only, unzip into that project's <code>.claude/skills/</code> instead. Claude Code picks the skill up at the start of the next session.</p>
         <h2>Claude Desktop</h2>
@@ -919,7 +977,7 @@ unzip skill-name.zip -d ~/.claude/skills/</code></pre>
         </ol>
         <h2>From a clone</h2>
         <p>Each group is a repository with its skills under <code>skills/</code>. Copy the folder you want:</p>
-<pre><code>git clone https://github.com/${esc(groups[0]?.public_repo || REPO)}.git
+<pre ${scrollRegion('Code: from a clone')}><code>git clone https://github.com/${esc(groups[0]?.public_repo || REPO)}.git
 cp -r ${esc((groups[0]?.public_repo || REPO).split('/')[1])}/skills/skill-name ~/.claude/skills/</code></pre>
         <h2>Checking a download</h2>
         <p>Each release carries a <a href="${DOWNLOAD_BASE}/manifest.json">manifest.json</a> with the SHA-256 of every archive. Archives are reproducible, so rebuilding the same commit gives the same bytes.</p>
@@ -936,7 +994,7 @@ cp -r ${esc((groups[0]?.public_repo || REPO).split('/')[1])}/skills/skill-name ~
       </aside>
     </div>
   </div>`;
-    return layout({ title: 'Install a skill · claude-skills', description: 'How to install a Claude Skill in Claude Code or Claude Desktop.', current: 'install', body });
+    return layout({ title: 'Mark Pitt: claude-skills · Install a skill', description: 'How to install a Claude Skill in Claude Code or Claude Desktop.', current: 'install', url: 'getting-started.html', body });
 }
 
 /** The "page not found" page: markpitt.dev's 404 page (markpitt.github.io src/pages/404.astro)
@@ -948,14 +1006,14 @@ function generateNotFoundPage(skills) {
     const page = (rel) => `${SITE_BASE}${rel}`;
     // Keys are addresses as someone might type them; the script lower-cases and strips .html.
     const routes = [
-        { key: SITE_BASE, href: page('index.html'), label: 'claude-skills' },
+        { key: SITE_BASE, href: SITE_BASE, label: 'claude-skills' },
         { key: page('getting-started/'), href: page('getting-started.html'), label: 'Install a skill' },
-        { key: page('skills/'), href: page('index.html#skills'), label: 'All skills' },
+        { key: page('skills/'), href: `${SITE_BASE}#skills`, label: 'All skills' },
         ...skills.map((s) => ({ key: page(`skills/${s.path.toLowerCase()}/`), href: page(`skills/${encodeURI(s.path)}.html`), label: s.name })),
     ];
     const ways = [
-        [page('index.html'), 'claude-skills', 'The index: every skill, grouped by topic.'],
-        [page('index.html#skills'), 'All skills', 'One list, with a filter.'],
+        [SITE_BASE, 'claude-skills', 'The index: every skill, grouped by topic.'],
+        [`${SITE_BASE}#skills`, 'All skills', 'One list, with a filter.'],
         [page('getting-started.html'), 'Install', 'How to add a skill to Claude Code or Claude Desktop.'],
         ['/', 'markpitt.dev', 'The rest of my site: background, projects and contact.'],
     ];
@@ -969,7 +1027,7 @@ function generateNotFoundPage(skills) {
         <p class="nf-cmd"><span class="nf-prompt" aria-hidden="true">$</span>curl -sI https://markpitt.dev<span data-nf-term-path></span></p>
         <p><span class="nf-status">HTTP/2 404</span></p>
       </div>
-      <p class="nf-suggest" data-nf-suggest hidden>Closest match I have: <a data-nf-suggest-link href="${page('index.html')}">${SITE_BASE}</a> (<span data-nf-suggest-label>claude-skills</span>)</p>
+      <p class="nf-suggest" data-nf-suggest hidden>Closest match I have: <a data-nf-suggest-link href="${SITE_BASE}">${SITE_BASE}</a> (<span data-nf-suggest-label>claude-skills</span>)</p>
       <h2 class="nf-routes-title">Try one of these</h2>
       <ul class="nf-routes">
         ${ways.map(([href, label, desc]) => `<li class="nf-route"><a href="${href}">${label}</a><span class="nf-route-path">${href}</span><span class="nf-route-desc">${esc(desc)}</span></li>`).join('\n        ')}
@@ -979,12 +1037,34 @@ function generateNotFoundPage(skills) {
   </div>
 <script type="module" src="${page('not-found.js')}"></script>`;
     return layout({
-        title: 'Page not found · claude-skills',
+        title: 'Mark Pitt: claude-skills · Page not found',
         description: 'There is nothing at this address on the claude-skills site.',
         root: SITE_BASE,
         head: `<meta name="robots" content="noindex">\n<link rel="stylesheet" href="${page('not-found.css')}">\n`,
         body,
     });
+}
+
+/** Every page that has an address of its own: the index, the install page, each skill and each
+ * bundled file's page. The 404 page is left out, as it has no address (audit WEB-03). */
+function sitemapUrls(skills) {
+    const urls = ['', 'getting-started.html'];
+    for (const skill of skills) {
+        urls.push(`skills/${skill.path}.html`);
+        for (const file of skill.files) {
+            if (!file.binary) urls.push(`skills/${pagePath(skill, file.rel)}`);
+        }
+    }
+    return urls.map((u) => SITE_URL + u);
+}
+
+function sitemapXml(urls) {
+    const xmlEsc = (u) => u.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls.map((u) => `  <url><loc>${xmlEsc(u)}</loc></url>`).join('\n')}
+</urlset>
+`;
 }
 
 function build() {
@@ -1019,6 +1099,9 @@ function build() {
     console.log('✓ Generated getting-started.html');
     fs.writeFileSync(path.join(DOCS_DIR, '404.html'), generateNotFoundPage(skills));
     console.log('✓ Generated 404.html');
+    const urls = sitemapUrls(skills);
+    fs.writeFileSync(path.join(DOCS_DIR, 'sitemap.xml'), sitemapXml(urls));
+    console.log(`✓ Generated sitemap.xml (${urls.length} pages)`);
 
     for (const file of ['style.css', 'tokens.css', 'fonts.css', 'not-found.css', 'not-found.js']) fs.copyFileSync(path.join(SITE_SRC, file), path.join(DOCS_DIR, file));
     fs.cpSync(path.join(SITE_SRC, 'fonts'), path.join(DOCS_DIR, 'fonts'), { recursive: true });

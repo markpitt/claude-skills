@@ -2,7 +2,7 @@
 """Build one distributable zip per skill, plus a manifest.
 
 Each archive is a standalone distribution: unzipping gives `<skill>/` with its
-SKILL.md, LICENSE, README and bundled files, ready to drop into
+SKILL.md, LICENSE, NOTICE, README and bundled files, ready to drop into
 ~/.claude/skills/ or upload to Claude Desktop.
 
 Every skill is validated before its archive is written. Publishing 42 archives
@@ -41,6 +41,24 @@ FIXED_TIME = (1980, 1, 1, 0, 0, 0)
 EXCLUDE_NAMES = {".DS_Store", "Thumbs.db"}
 EXCLUDE_SUFFIXES = {".pyc"}
 EXCLUDE_DIRS = {"__pycache__", ".git"}
+
+
+def notice_for(skill_dir: Path) -> Path | None:
+    """The NOTICE that travels with a skill: its own, else its group's, else the index's.
+
+    Apache-2.0 section 4(d) asks for a readable copy of the work's NOTICE in every
+    distribution. A skill's work is its group, whose NOTICE sits two levels up
+    (`<group>/skills/<skill>/`), so the archive picks that one up at packaging time
+    rather than 70 copies being kept in step on disk (audit TUI-02, 03/12/2026).
+    """
+    for candidate in (
+        skill_dir / "NOTICE",
+        skill_dir.parent.parent / "NOTICE",
+        REPO_ROOT / "NOTICE",
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 class PackagingError(RuntimeError):
@@ -82,13 +100,17 @@ def package(skill_dir: Path, out_dir: Path) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / f"{skill_dir.name}.zip"
 
+    entries = {path.relative_to(skill_dir).as_posix(): path for path in _files(skill_dir)}
+    notice = notice_for(skill_dir)
+    if notice is not None:
+        entries.setdefault("NOTICE", notice)
+
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
-        for path in _files(skill_dir):
-            arcname = f"{skill_dir.name}/{path.relative_to(skill_dir).as_posix()}"
-            info = zipfile.ZipInfo(arcname, date_time=FIXED_TIME)
+        for rel in sorted(entries):
+            info = zipfile.ZipInfo(f"{skill_dir.name}/{rel}", date_time=FIXED_TIME)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o644 << 16
-            z.writestr(info, path.read_bytes())
+            z.writestr(info, entries[rel].read_bytes())
     return archive
 
 

@@ -19,10 +19,8 @@ on:
         required: false
         default: 'dev'
 
-permissions:
-  contents: write
-  # Read the merged release/vX.Y.Z pull request, whose body is the release notes.
-  pull-requests: read
+# Nothing at workflow level; the one job below takes what it needs.
+permissions: {}
 
 env:
   SKILL_GROUPS_DIR: ${{ github.workspace }}/.groups
@@ -35,19 +33,38 @@ jobs:
   package:
     name: Package and Publish
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      # Read the merged release/vX.Y.Z pull request, whose body is the release notes.
+      pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      # Every action is pinned by commit SHA rather than by tag: a tag is mutable and can be
+      # re-pointed by its publisher at any time (audit CI-02, 03/12/2026).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@3c2e0cf82a5b2e5249f0d3635a4d83d0ae861518 # v4.2.5
 
+      # inputs.version is typed by whoever dispatches the run, so it reaches the shell through
+      # env and is checked, never pasted into the script (audit CI-02, 03/12/2026).
       - name: Resolve version
         id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
-            echo "value=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = "push" ]; then
+            value="$GITHUB_REF_NAME"
           else
-            echo "value=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+            value="$INPUT_VERSION"
           fi
+          if ! [[ "$value" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; then
+            echo "::error::version must be letters, digits, dots, dashes or underscores"
+            exit 1
+          fi
+          echo "value=$value" >> "$GITHUB_OUTPUT"
 
       # Fails if any group has no v* tag, rather than falling back to main.
       - name: Check out each group at its latest release
@@ -63,7 +80,9 @@ jobs:
           mise run skill:toc:check
 
       - name: Build one archive per skill
-        run: mise run skill:package:all -- --version "${{ steps.version.outputs.value }}"
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: mise run skill:package:all -- --version "$VERSION"
 
       # Reconcile the archive count against an independent count of the skill
       # directories. A glob that quietly missed one would otherwise publish a
@@ -85,9 +104,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.value }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           notes=""
-          if [ "${{ github.event_name }}" = "push" ]; then
+          if [ "$EVENT_NAME" = "push" ]; then
             notes="$(gh pr list --repo "$GITHUB_REPOSITORY" --state merged \
               --head "release/$VERSION" --json body --jq '.[0].body // ""')"
             if [ -z "$notes" ]; then
@@ -103,7 +123,7 @@ jobs:
             echo "then unzip it into \`~/.claude/skills/\`, or upload the zip in"
             echo "Claude Desktop under Settings, Capabilities, Skills."
             echo
-            echo "Every archive carries its own \`LICENSE\` and a generated"
+            echo "Every archive carries its own \`LICENSE\`, \`NOTICE\` and a generated"
             echo "\`README.md\`, and was validated against the SKILL.md"
             echo "frontmatter allowlist before it was built. Built from:"
             echo
@@ -126,7 +146,7 @@ jobs:
 
       - name: Upload artifacts for a dry run
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: skills-${{ steps.version.outputs.value }}
           path: |
@@ -136,7 +156,7 @@ jobs:
       # A draft, published by hand once the asset count is checked.
       - name: Publish draft release
         if: github.event_name == 'push'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           name: claude-skills ${{ steps.version.outputs.value }}
           draft: true

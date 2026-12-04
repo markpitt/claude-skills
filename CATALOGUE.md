@@ -142,7 +142,7 @@ SKILL.md with no resources at all.
 
 ### [GCSE tutors](https://github.com/markpitt/claude-skills-gcse-tutors#readme)
 
-`claude-skills-gcse-tutors`, 9 skills. Nine GCSE revision tutors, frozen at the 2026 exam year.
+`claude-skills-gcse-tutors`, 9 skills. Nine GCSE revision tutors, for whichever year the student sits.
 
 | Skill | Bundled files | What it does |
 |---|---|---|
